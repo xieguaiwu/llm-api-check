@@ -171,9 +171,68 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "config":
 		return cmdConfig(rest[1:], stdout, stderr, jsonOut)
 	default:
-		fmt.Fprintf(stderr, "未知命令：%s\n\n%s", rest[0], usageText)
+		if s := suggestCommand(rest[0]); s != "" {
+			fmt.Fprintf(stderr, "未知命令：%s\n提示：最接近的命令是「%s」\n\n%s", rest[0], s, usageText)
+		} else {
+			fmt.Fprintf(stderr, "未知命令：%s\n\n%s", rest[0], usageText)
+		}
 		return 2
 	}
+}
+
+// knownCommands 供拼写建议用（与上方 dispatch switch 的 case 保持同步）。
+var knownCommands = []string{
+	"status", "deepseek", "opencode", "qwen", "galaxy", "bai", "gptzero",
+	"longcat", "commandai", "codebuddy", "accounts", "config", "version", "help",
+}
+
+// suggestCommand 对未知命令做「最接近命令」建议：编辑距离 ≤2 或已知命令
+// 以输入为前缀（≥3 字符）即命中，无命中返回空串。仅提示不代执行，
+// 与 git 的 did-you-mean 行为一致。
+func suggestCommand(input string) string {
+	lower := strings.ToLower(input)
+	best, bestDist := "", len(lower)+1
+	for _, c := range knownCommands {
+		if d := levenshtein(lower, c); d < bestDist {
+			best, bestDist = c, d
+		}
+	}
+	if bestDist <= 2 || (len(lower) >= 3 && strings.HasPrefix(best, lower)) {
+		return best
+	}
+	return ""
+}
+
+// levenshtein 标准动态规划编辑距离（插入/删除/替换各计 1）。
+func levenshtein(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	curr := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		curr[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			curr[j] = min3(prev[j]+1, curr[j-1]+1, prev[j-1]+cost)
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(rb)]
+}
+
+func min3(a, b, c int) int {
+	if b < a {
+		a = b
+	}
+	if c < a {
+		a = c
+	}
+	return a
 }
 
 // colorizer 根据 NO_COLOR 环境变量（存在即禁用，含空值）与 --no-color flag 决定
